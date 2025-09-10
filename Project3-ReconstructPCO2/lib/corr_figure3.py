@@ -142,25 +142,45 @@ def seasonal_cycle_fast_parallel(data, dim='time', period=12, n_jobs=-1):
     out_arr = np.moveaxis(out_arr, 0, axis)
     return xr.DataArray(out_arr, dims=data.dims, coords=data.coords)
 
-def decompose_stl_fast_parallel(da, var_name, lo_frac=0.1, lo_delta=0.01, it=3, period=12, n_jobs=-1):
+def decompose_stl_fast_parallel(da, var_name, prefix='spco2', lo_frac=0.1, lo_delta=0.01, it=3, period=12, n_jobs=-1):
     data = xr.open_zarr(da, consolidated=True)
+    ds_out = decompose_stl_fast_parallel_from_xarray(
+        data=data,
+        var_name=var_name,
+        prefix=prefix,
+        lo_frac=lo_frac,
+        lo_delta=lo_delta,
+        it=it,
+        period=period,
+        n_jobs=n_jobs)
+    
+    return ds_out
+
+def decompose_stl_fast_parallel_from_xarray(data, var_name, prefix='spco2', lo_frac=0.1, lo_delta=0.01, it=3, period=12, n_jobs=-1) -> xr.Dataset:
     data = data.dropna(dim="time", how="all")
     data_detrend = detrend_fast_parallel(data[var_name], dim='time', n_jobs=n_jobs)
+    data_trend = data[var_name] - data_detrend
     data_seasonal = seasonal_cycle_fast_parallel(data_detrend, dim='time', period=period, n_jobs=n_jobs)
     data_deseason = data_detrend - data_seasonal
     data_lowess = savgol_smoothing(data_deseason, dim='time')
     data_residual = data_deseason - data_lowess
     data_residual_low = savgol_smoothing(data_residual, dim='time')
+
+    data_seasonal_plus_trend = data_trend + data_seasonal
+    data_deseasonal_plus_trend = data_trend + data_deseason
         
-    var_name_spco2 = 'spco2'
     ds_out = xr.Dataset(
         {
-            f'{var_name_spco2}': data[var_name],
-            f'{var_name_spco2}_detrend': data_detrend,
-            f'{var_name_spco2}_dec': data_lowess,
-            f'{var_name_spco2}_seasonal': data_seasonal,
-            f'{var_name_spco2}_residual': data_residual,
-            f'{var_name_spco2}_residual_low': data_residual_low,
+            f'{prefix}': data[var_name],
+            f'{prefix}_trend': data_trend,
+            f'{prefix}_detrend': data_detrend,
+            f'{prefix}_deseasonal': data_deseason,
+            f'{prefix}_trend_plus_seasonal': data_seasonal_plus_trend,
+            f'{prefix}_trend_plus_deseasonal': data_deseasonal_plus_trend,
+            f'{prefix}_dec': data_lowess,
+            f'{prefix}_seasonal': data_seasonal,
+            f'{prefix}_residual': data_residual,
+            f'{prefix}_residual_low': data_residual_low,
         },
         coords={'time': data['time'], 'ylat': data['ylat'], 'xlon': data['xlon']}
     )
